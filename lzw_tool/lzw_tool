@@ -1,0 +1,74 @@
+#!/usr/bin/env python3
+import sys
+
+from bits import desempacotar, empacotar
+from compressor import comprimir
+from constantes import RESET
+from descompressor import descomprimir
+from formato import TAMANHO_CABECALHO, ErroFormato, ler_cabecalho, montar_cabecalho
+from debug import RastroCompressao, RastroDescompressao
+
+USO = "uso: ./lzw_tool [--debug] --com|--desc <arquivo_entrada> <arquivo_saida>"
+ESTRATEGIA = RESET
+
+
+class ErroUso(Exception):
+    pass
+
+
+def ler_argumentos(args):
+    debug = bool(args) and args[0] == "--debug"
+    if debug:
+        args = args[1:]
+    if "--debug" in args:
+        raise ErroUso("--debug deve vir antes do modo")
+    if len(args) != 3:
+        raise ErroUso("número de parâmetros inválido")
+    modo, entrada, saida = args
+    if modo not in ("--com", "--desc"):
+        raise ErroUso(f"modo inválido: {modo}")
+    return debug, modo, entrada, saida
+
+
+def compressao(dados, debug):
+    rastro = RastroCompressao() if debug else None
+    codigos = comprimir(dados, ESTRATEGIA, rastro)
+    return montar_cabecalho(ESTRATEGIA, len(dados)) + empacotar(codigos)
+
+
+def descompressao(dados, debug):
+    estrategia, tamanho = ler_cabecalho(dados)
+    codigos = desempacotar(memoryview(dados)[TAMANHO_CABECALHO:])
+    rastro = RastroDescompressao() if debug else None
+    original = descomprimir(codigos, estrategia, rastro)
+    if len(original) != tamanho:
+        raise ErroFormato(f"restaurados {len(original)} bytes, cabeçalho indica {tamanho}")
+    return original
+
+
+def main():
+    try:
+        debug, modo, entrada, saida = ler_argumentos(sys.argv[1:])
+        with open(entrada, "rb") as arquivo:
+            dados = arquivo.read()
+        if modo == "--com":
+            resultado = compressao(dados, debug)
+        else:
+            resultado = descompressao(dados, debug)
+        with open(saida, "wb") as arquivo:
+            arquivo.write(resultado)
+    except ErroUso as erro:
+        print(f"erro: {erro}\n{USO}", file=sys.stderr)
+        return 2
+    except ErroFormato as erro:
+        print(f"erro: arquivo comprimido malformado: {erro}", file=sys.stderr)
+        return 1
+    except OSError as erro:
+        origem = f"{erro.filename}: " if erro.filename else ""
+        print(f"erro: {origem}{erro.strerror}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
